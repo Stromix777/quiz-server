@@ -9,6 +9,10 @@ import { DurableObject } from "cloudflare:workers";
 const ROUNDS = [5, 10, 20];
 const MAX_PLAYERS = 8;
 
+function cleanAvatar(s) {
+  s = String(s || "").trim();
+  return /^https?:\/\/[^\s"'<>]+$/i.test(s) && s.length <= 500 ? s : "";
+}
 function cleanName(s) {
   return String(s || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 20) || "Jugador";
 }
@@ -103,7 +107,7 @@ export class Room extends DurableObject {
     const [client, server] = Object.values(pair);
     server.accept();
     try {
-      this.attach(server, u.searchParams.get("id"), u.searchParams.get("name"), u.searchParams.get("create") === "1");
+      this.attach(server, u.searchParams.get("id"), u.searchParams.get("name"), u.searchParams.get("create") === "1", u.searchParams.get("a"), u.searchParams.get("v"));
     } catch (e) {
       /* Muestra el error real en el teléfono en vez de cerrar sin explicación. */
       try { server.send(JSON.stringify({ t: "error", msg: "Error en el servidor: " + (e && e.message || e) })); server.close(1011, "error"); } catch {}
@@ -115,7 +119,7 @@ export class Room extends DurableObject {
   send(ws, o) { try { ws.send(JSON.stringify(o)); } catch {} }
   bcast(o) { const s = JSON.stringify(o); for (const x of this.p.values()) if (x.ws) try { x.ws.send(s); } catch {} }
 
-  attach(ws, rawId, rawName, create) {
+  attach(ws, rawId, rawName, create, rawAv, rawV) {
     const id = String(rawId || "").replace(/[^\w-]/g, "").slice(0, 40) || ("p" + Math.random().toString(36).slice(2));
     const name = cleanName(rawName);
     const fail = msg => { this.send(ws, { t: "error", msg }); try { ws.close(4001, "rechazado"); } catch {} };
@@ -131,6 +135,8 @@ export class Room extends DurableObject {
     if (pl.ws) { const old = pl.ws; pl.ws = null; try { old.close(4000, "reemplazado"); } catch {} }
     pl.ws = ws;
     pl.name = name;
+    pl.av = cleanAvatar(rawAv);
+    pl.v = String(rawV || "").slice(0, 10);
     if (!this.host || !this.p.get(this.host) || !this.p.get(this.host).ws) this.host = id;
     ws.addEventListener("message", e => this.onMsg(pl, ws, e.data));
     ws.addEventListener("close", () => this.onClose(pl, ws));
@@ -144,7 +150,7 @@ export class Room extends DurableObject {
     this.bcast({
       t: "room", host: this.host, phase: this.phase, i: this.i,
       paused: this.pausers.size > 0, pauseBy: this.pausers.size ? (this.p.get([...this.pausers][0]) || {}).name || "" : "",
-      players: [...this.p.values()].map(x => ({ id: x.id, name: x.name, score: x.score, on: !!x.ws, ready: this.ready.has(x.id), ans: this.ans.has(x.id) }))
+      players: [...this.p.values()].map(x => ({ id: x.id, name: x.name, av: x.av || "", v: x.v || "", score: x.score, on: !!x.ws, ready: this.ready.has(x.id), ans: this.ans.has(x.id) }))
     });
   }
 
@@ -210,6 +216,10 @@ export class Room extends DurableObject {
         if (!this.pausers.size) return;
         if (m.force && isHost) this.pausers.clear(); else this.pausers.delete(pl.id);
         if (!this.pausers.size) this.unpause(true);
+        break;
+      case "profile":
+        pl.av = cleanAvatar(m.a);
+        this.room();
         break;
       case "react": {
         const e = Math.round(+m.e);
