@@ -7,7 +7,7 @@ compatibility_date = "2025-06-01"
 # Leaderboard: pega aquí el ID de tu KV "quiz-scores" (Storage & Databases → KV).
 [[kv_namespaces]]
 binding = "SCORES"
-id = "PEGA_AQUI_EL_ID_DE_TU_KV"
+id = "14493bf8c96c456ba190a85f4160ac79"
 
 # Salas multijugador.
 [[durable_objects.bindings]]
