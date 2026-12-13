@@ -1,0 +1,23 @@
+# Configuración para que Cloudflare publique el servidor desde GitHub.
+# El nombre debe coincidir con el del Worker en Cloudflare.
+name = "quiz-server"
+main = "quiz-worker.js"
+compatibility_date = "2025-06-01"
+
+# Leaderboard: pega aquí el ID de tu KV "quiz-scores" (Storage & Databases → KV).
+[[kv_namespaces]]
+binding = "SCORES"
+id = "PEGA_AQUI_EL_ID_DE_TU_KV"
+
+# Salas multijugador.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+# Opcional: quita el # de las dos líneas siguientes y pon tu usuario de GitHub.
+# [vars]
+# ALLOWED_ORIGIN = "https://TU_USUARIO.github.io"
