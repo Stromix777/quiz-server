@@ -73,22 +73,23 @@ export default {
     if (url.pathname !== "/scores") return json({ ok: true, msg: "Servidor activo. Rutas: /scores y /room/CODIGO", salas: !!env.ROOMS, leaderboard: !!env.SCORES });
     if (!env.SCORES) return json({ error: "Falta enlazar el KV con el nombre SCORES" }, 500);
 
+    /* Solo partidas Ranked: top 500 de MyAnimeList, 20 canciones, 15 s. Un tablero por forma de responder. */
     if (req.method === "GET") {
-      const r = ROUNDS.includes(+url.searchParams.get("r")) ? +url.searchParams.get("r") : 10;
-      const list = (await env.SCORES.get("top2:" + r, "json")) || [];
-      return json({ r, list: list.slice(0, 20) });
+      const m = url.searchParams.get("m") === "mc" ? "mc" : "type";
+      const list = (await env.SCORES.get("ranked:" + m, "json")) || [];
+      return json({ m, list: list.slice(0, 20) });
     }
     if (req.method === "POST") {
       let b;
       try { b = await req.json(); } catch { return json({ error: "JSON no válido" }, 400); }
-      const r = +b.r, n = Math.round(+b.n), ok = Math.round(+b.ok), s = Math.round(+b.s);
-      if (!ROUNDS.includes(r) || !(n >= 1 && n <= r) || !(ok >= 0 && ok <= n) || !(s >= 0 && s <= ok * 5))
-        return json({ error: "Puntaje no válido" }, 400);
+      const n = Math.round(+b.n), ok = Math.round(+b.ok), s = Math.round(+b.s), m = b.m === "mc" ? "mc" : "type";
+      if (!b.ranked || n !== 20 || !(ok >= 0 && ok <= 20) || !(s >= 0 && s <= ok * 5))
+        return json({ error: "Solo cuentan partidas Ranked completas" }, 400);
       const ip = req.headers.get("CF-Connecting-IP") || "x";
       if (await env.SCORES.get("rl:" + ip)) return json({ error: "Espera un minuto entre envíos" }, 429);
       await env.SCORES.put("rl:" + ip, "1", { expirationTtl: 60 });
-      const e = { p: cleanName(b.p), s, ok, n, m: b.m === "mc" ? "mc" : "type", src: String(b.src || "").slice(0, 60), d: Date.now() };
-      const key = "top2:" + r;
+      const e = { p: cleanName(b.p), av: cleanAvatar(b.av), s, ok, n, m, d: Date.now() };
+      const key = "ranked:" + m;
       const list = (await env.SCORES.get(key, "json")) || [];
       list.push(e);
       list.sort((x, y) => y.s - x.s || x.d - y.d);
