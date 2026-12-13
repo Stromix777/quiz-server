@@ -4,6 +4,8 @@
    - Durable Object con el nombre ROOMS y la clase Room (salas)
    Opcional: variable ALLOWED_ORIGIN = https://TU_USUARIO.github.io */
 
+import { DurableObject } from "cloudflare:workers";
+
 const ROUNDS = [5, 10, 20];
 const MAX_PLAYERS = 8;
 
@@ -65,8 +67,9 @@ export default {
 
 /* Una sala de juego. Vive en memoria mientras haya alguien conectado.
    Fases: lobby → ready (cargando la ronda i) → round → ready … → end → lobby */
-export class Room {
+export class Room extends DurableObject {
   constructor(ctx, env) {
+    super(ctx, env);
     this.ctx = ctx;
     this.reset();
   }
