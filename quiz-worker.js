@@ -6,11 +6,12 @@
 
 import { DurableObject } from "cloudflare:workers";
 
-const ROUNDS = [5, 10, 20, 40];
+const ROUNDS = [5, 10, 15, 20, 25, 30, 35, 40];
 const MAX_PLAYERS = 8;
 
 function cleanAvatar(s) {
   s = String(s || "").trim();
+  if (/^preset:\d{1,2}$/.test(s)) return s;
   return /^https?:\/\/[^\s"'<>]+$/i.test(s) && s.length <= 500 ? s : "";
 }
 function cleanName(s) {
@@ -30,6 +31,28 @@ export default {
     const url = new URL(req.url);
     /* Tolera direcciones con barras de más, como https://…workers.dev//room/ABCD */
     url.pathname = url.pathname.replace(/\/{2,}/g, "/");
+
+    /* ---------- lista pública de MyAnimeList (el navegador no puede pedirla directo) ---------- */
+    if (url.pathname.startsWith("/mal/")) {
+      const user = decodeURIComponent(url.pathname.slice(5)).replace(/[^\w-]/g, "").slice(0, 30);
+      if (user.length < 2) return json({ error: "Usuario de MyAnimeList no válido" }, 400);
+      const out = [];
+      for (let off = 0; off < 3000; off += 300) {
+        let r;
+        try {
+          r = await fetch(`https://myanimelist.net/animelist/${user}/load.json?status=7&offset=${off}`, { headers: { "User-Agent": "quiz-openings (uso personal)", "Accept": "application/json" } });
+        } catch { return json({ error: "No se pudo contactar MyAnimeList" }, 502); }
+        if (r.status === 400 || r.status === 404) return json({ error: "No encontré a " + user + " en MyAnimeList, o su lista es privada" }, 404);
+        if (!r.ok) return json({ error: "MyAnimeList respondió HTTP " + r.status }, 502);
+        let arr;
+        try { arr = await r.json(); } catch { return json({ error: "MyAnimeList no entregó la lista (puede estar bloqueando el servidor)" }, 502); }
+        if (!Array.isArray(arr)) return json({ error: "MyAnimeList respondió algo inesperado" }, 502);
+        /* 1 viendo, 2 completado, 3 en pausa */
+        for (const a of arr) if ([1, 2, 3].includes(+a.status)) out.push({ id: +a.anime_id, t: String(a.anime_title || "") });
+        if (arr.length < 300) break;
+      }
+      return json({ user, list: out });
+    }
 
     /* ---------- salas ---------- */
     if (url.pathname.startsWith("/room/")) {
@@ -52,20 +75,20 @@ export default {
 
     if (req.method === "GET") {
       const r = ROUNDS.includes(+url.searchParams.get("r")) ? +url.searchParams.get("r") : 10;
-      const list = (await env.SCORES.get("top:" + r, "json")) || [];
+      const list = (await env.SCORES.get("top2:" + r, "json")) || [];
       return json({ r, list: list.slice(0, 20) });
     }
     if (req.method === "POST") {
       let b;
       try { b = await req.json(); } catch { return json({ error: "JSON no válido" }, 400); }
       const r = +b.r, n = Math.round(+b.n), ok = Math.round(+b.ok), s = Math.round(+b.s);
-      if (!ROUNDS.includes(r) || !(n >= 1 && n <= r) || !(ok >= 0 && ok <= n) || !(s >= 0 && s <= ok * 150))
+      if (!ROUNDS.includes(r) || !(n >= 1 && n <= r) || !(ok >= 0 && ok <= n) || !(s >= 0 && s <= ok * 5))
         return json({ error: "Puntaje no válido" }, 400);
       const ip = req.headers.get("CF-Connecting-IP") || "x";
       if (await env.SCORES.get("rl:" + ip)) return json({ error: "Espera un minuto entre envíos" }, 429);
       await env.SCORES.put("rl:" + ip, "1", { expirationTtl: 60 });
       const e = { p: cleanName(b.p), s, ok, n, m: b.m === "mc" ? "mc" : "type", src: String(b.src || "").slice(0, 60), d: Date.now() };
-      const key = "top:" + r;
+      const key = "top2:" + r;
       const list = (await env.SCORES.get(key, "json")) || [];
       list.push(e);
       list.sort((x, y) => y.s - x.s || x.d - y.d);
@@ -107,7 +130,7 @@ export class Room extends DurableObject {
     const [client, server] = Object.values(pair);
     server.accept();
     try {
-      this.attach(server, u.searchParams.get("id"), u.searchParams.get("name"), u.searchParams.get("create") === "1", u.searchParams.get("a"), u.searchParams.get("v"));
+      this.attach(server, u.searchParams.get("id"), u.searchParams.get("name"), u.searchParams.get("create") === "1", u.searchParams.get("a"), u.searchParams.get("v"), u.searchParams.get("l"));
     } catch (e) {
       /* Muestra el error real en el teléfono en vez de cerrar sin explicación. */
       try { server.send(JSON.stringify({ t: "error", msg: "Error en el servidor: " + (e && e.message || e) })); server.close(1011, "error"); } catch {}
@@ -119,7 +142,7 @@ export class Room extends DurableObject {
   send(ws, o) { try { ws.send(JSON.stringify(o)); } catch {} }
   bcast(o) { const s = JSON.stringify(o); for (const x of this.p.values()) if (x.ws) try { x.ws.send(s); } catch {} }
 
-  attach(ws, rawId, rawName, create, rawAv, rawV) {
+  attach(ws, rawId, rawName, create, rawAv, rawV, rawL) {
     const id = String(rawId || "").replace(/[^\w-]/g, "").slice(0, 40) || ("p" + Math.random().toString(36).slice(2));
     const name = cleanName(rawName);
     const fail = msg => { this.send(ws, { t: "error", msg }); try { ws.close(4001, "rechazado"); } catch {} };
@@ -137,6 +160,7 @@ export class Room extends DurableObject {
     pl.name = name;
     pl.av = cleanAvatar(rawAv);
     pl.v = String(rawV || "").slice(0, 10);
+    pl.list = /^(anilist|mal):[\w-]{2,30}$/.test(String(rawL || "")) ? String(rawL) : "";
     if (!this.host || !this.p.get(this.host) || !this.p.get(this.host).ws) this.host = id;
     ws.addEventListener("message", e => this.onMsg(pl, ws, e.data));
     ws.addEventListener("close", () => this.onClose(pl, ws));
@@ -150,7 +174,7 @@ export class Room extends DurableObject {
     this.bcast({
       t: "room", host: this.host, phase: this.phase, i: this.i,
       paused: this.pausers.size > 0, pauseBy: this.pausers.size ? (this.p.get([...this.pausers][0]) || {}).name || "" : "",
-      players: [...this.p.values()].map(x => ({ id: x.id, name: x.name, av: x.av || "", v: x.v || "", score: x.score, on: !!x.ws, ready: this.ready.has(x.id), ans: this.ans.has(x.id) }))
+      players: [...this.p.values()].map(x => ({ id: x.id, name: x.name, av: x.av || "", v: x.v || "", list: x.list || "", score: x.score, on: !!x.ws, ready: this.ready.has(x.id), ans: this.ans.has(x.id) }))
     });
   }
 
@@ -197,7 +221,7 @@ export class Room extends DurableObject {
         break;
       case "answer": {
         if (this.phase !== "round" || m.i !== this.i || this.ans.has(pl.id)) return;
-        const pts = Math.max(0, Math.min(150, Math.round(+m.pts || 0)));
+        const pts = Math.max(0, Math.min(5, Math.round(+m.pts || 0)));
         const ok = !!m.ok && pts > 0;
         this.ans.set(pl.id, { ok, pts: ok ? pts : 0, ans: String(m.ans || "").slice(0, 80) });
         pl.score += ok ? pts : 0;
