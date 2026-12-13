@@ -6,7 +6,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 
-const ROUNDS = [5, 10, 20];
+const ROUNDS = [5, 10, 20, 40];
 const MAX_PLAYERS = 8;
 
 function cleanAvatar(s) {
@@ -177,7 +177,7 @@ export class Room extends DurableObject {
         break;
       case "start": {
         if (!isHost || this.phase !== "lobby") return;
-        const songs = Array.isArray(m.songs) ? m.songs.slice(0, 20) : [];
+        const songs = Array.isArray(m.songs) ? m.songs.slice(0, 40) : [];
         if (!songs.length) return;
         for (const [k, x] of this.p) { if (!x.ws) this.p.delete(k); else x.score = 0; }
         this.game = { t: "game", gid: Date.now().toString(36), songs, names: Array.isArray(m.names) ? m.names.slice(0, 300) : [], cfg: m.cfg || {} };
@@ -257,8 +257,8 @@ export class Room extends DurableObject {
   }
   armRound() {
     clearTimeout(this.timer);
-    const clip = this.game && this.game.cfg ? +this.game.cfg.clip : 10;
-    const limit = clip === 10 ? 15 : clip === 20 ? 25 : 40;
+    const c = (this.game && this.game.cfg) || {};
+    const limit = +c.time > 0 ? Math.min(40, +c.time) : (+c.clip === 20 ? 25 : +c.clip === 0 ? 40 : 15);
     this.timer = setTimeout(() => this.reveal(), (limit + 30) * 1000);
   }
   unpause(sendRoom) {
