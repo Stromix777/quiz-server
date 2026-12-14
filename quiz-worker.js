@@ -118,6 +118,7 @@ export class Room extends DurableObject {
     this.ans = new Map();
     this.last = null;        // último "go" o "reveal", para quien se reconecta
     this.pausers = new Set(); // quienes están recargando su canción
+    this.chat = [];          // últimos 30 mensajes del chat
     clearTimeout(this.pauseT);
     clearTimeout(this.timer);
     this.timer = 0;
@@ -167,6 +168,7 @@ export class Room extends DurableObject {
     ws.addEventListener("close", () => this.onClose(pl, ws));
     ws.addEventListener("error", () => this.onClose(pl, ws));
     this.send(ws, { t: "hello", you: id });
+    if (this.chat.length) this.send(ws, { t: "chatlog", list: this.chat });
     if (this.game) { this.send(ws, this.game); if (this.last) this.send(ws, this.last); }
     this.room();
   }
@@ -246,6 +248,28 @@ export class Room extends DurableObject {
         pl.av = cleanAvatar(m.a);
         this.room();
         break;
+      case "tomato": {
+        const to = String(m.to || "");
+        const target = this.p.get(to);
+        if (!target || !target.ws || to === pl.id) return;
+        const now = Date.now();
+        if (pl.lastTomato && now - pl.lastTomato < 1000) return;
+        pl.lastTomato = now;
+        this.bcast({ t: "tomato", from: pl.id, to, fname: pl.name, tname: target.name });
+        break;
+      }
+      case "chat": {
+        const text = String(m.text || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120);
+        if (!text) return;
+        const now = Date.now();
+        if (pl.lastChat && now - pl.lastChat < 600) return;
+        pl.lastChat = now;
+        const msg = { t: "chat", id: pl.id, name: pl.name, text, ts: now };
+        this.chat.push(msg);
+        if (this.chat.length > 30) this.chat.shift();
+        this.bcast(msg);
+        break;
+      }
       case "react": {
         const e = Math.round(+m.e);
         if (!this.game || ![0, 1, 2].includes(e)) return;
